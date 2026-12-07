@@ -2,6 +2,7 @@
 export const whatsNew = `
 ## What's new
 
+- **Split by headings and attachments**: right-click a note card or text card → **Split by headings and attachments** to get one group per heading, with each embedded file on its own live card.
 - **Search text in images and PDFs**: run the command *Search text in images and PDFs* or click the ribbon icon. On Windows and Linux, click **Download** in the notice first (60 MB, once). On phones, turn on *Search text in images and PDFs* in Settings; image text comes from your computers through sync.
 - **Image and PDF results in Search**: core Search lists images and PDFs whose text matches, with a preview of each image. Type a word in Search to try it.
 - **Show only images and PDFs**: add \`-file:.md -file:.canvas\` to your search.
@@ -26,6 +27,12 @@ Click a Canvas link in a note's properties, backlinks, or search results, and th
 Break a note or text card into a tree of cards, one per heading.
 - **Where:** right-click a note card or a text card → **Split by headings**.
 - **Settings:** *Auto-resize leaf cards on split*, *Choose heading level on split*, *Max auto-resize height*.
+
+### Split by headings and attachments
+Break a note or text card into one group per heading, then into cards at every embedded file. Each embedded file becomes its own live card; text before it and after it becomes text cards.
+- **Where:** right-click a note card or a text card → **Split by headings and attachments**.
+- **Groups:** headings become nested group nodes, indented by level. The note title (or "Text card") labels content before the first heading.
+- **Refresh:** splitting is one-time. Re-run it after you add, remove, or move headings/embeds. Renaming a heading in the note doesn't update the group label; renaming an embedded file updates its card.
 
 ### Add notes by tag
 Add every note matching a tag query: \`#a #b\` needs both tags, \`#a OR #b\` either, \`-#c\` excludes.

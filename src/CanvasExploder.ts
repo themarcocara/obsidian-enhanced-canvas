@@ -3,9 +3,10 @@ import {
     CachedMetadata,
     Menu,
     Notice,
-    SuggestModal
+    SuggestModal,
+    TFile
 } from 'obsidian';
-import { AllCanvasNodeData, CanvasEdgeData, CanvasNodeData } from "obsidian/canvas";
+import { AllCanvasNodeData, CanvasEdgeData, CanvasGroupData, CanvasNodeData } from "obsidian/canvas";
 
 import EnhancedCanvas from '../main';
 import { Canvas, CanvasNode } from '../Canvas';
@@ -21,6 +22,41 @@ const GAP_Y = 20;
 const GAP_X = 20;
 const RENDER_TIMEOUT_MS = 2000;
 const FALLBACK_MAX_AUTO_RESIZE_HEIGHT = 1000;
+
+const GROUP_PAD = 24;
+const GROUP_LABEL_HEIGHT = 36;
+const GROUP_EMPTY_HEIGHT = 24;
+const FAN_COLUMNS = 3;
+const ATTACHMENT_TITLE = "Split by headings and attachments";
+const EMBED_RE = /!\[\[([^\]]+?)\]\]|!\[([^\]]*)\]\((\s*<[^>]*>[^)]*|[^)]+)\)/g;
+
+interface ResolvedEmbed {
+    line: number;
+    file: TFile;
+    subpath?: string;
+    original: string;
+}
+
+// shortcut: chunk boundaries are whole lines, so prose sharing a line with an embed moves
+// into that attachment's chunk. Upgrade to column-level splitting if that ever matters.
+interface AttachmentChunk {
+    text: string;
+    attachments: { file: TFile; subpath?: string }[];
+}
+
+interface ExplodeGroup {
+    label: string;
+    level: number;
+    chunks: AttachmentChunk[];
+    children: ExplodeGroup[];
+}
+
+/** One group in the layout tree, with its canvas data and already-sized cards. */
+interface LayoutNode {
+    groupData: CanvasGroupData;
+    cards: AllCanvasNodeData[];
+    children: LayoutNode[];
+}
 
 /** Picks the deepest heading level to split down to (Infinity = all levels). */
 class HeadingLevelModal extends SuggestModal<number> {
@@ -74,6 +110,13 @@ export class CanvasExploder {
                     .setTitle(title)
                     .onClick(() => this.split(canvas, node));
             });
+            if (node.text !== undefined || (node.file?.extension === 'md' && !node.subpath)) {
+                menu.addItem((item) => {
+                    item
+                        .setTitle(ATTACHMENT_TITLE)
+                        .onClick(() => void this.splitWithAttachments(canvas, node));
+                });
+            }
         }
     }
 
@@ -93,6 +136,11 @@ export class CanvasExploder {
             item
                 .setTitle("Split by headings")
                 .onClick(() => this.split(canvas, node));
+        });
+        menu.addItem((item) => {
+            item
+                .setTitle(ATTACHMENT_TITLE)
+                .onClick(() => void this.splitWithAttachments(canvas, node));
         });
     }
 
@@ -517,5 +565,507 @@ export class CanvasExploder {
 		);
 
 		new Notice(`Split complete, created ${createdCount} cards.`);
+	}
+
+	/** Splits a file/text node at every heading, then at every attachment inside each heading group. */
+	async splitWithAttachments(canvas: Canvas, node: CanvasNode): Promise<void> {
+		if (node.file && (node.file.extension !== 'md' || node.subpath)) return;
+		if (!node.file && node.text === undefined) return;
+		try {
+			const groups = node.file
+				? await this.fileAttachmentGroups(node.file)
+				: this.textAttachmentGroups(node.text ?? '', canvas.view?.file?.path ?? '');
+			if (groups.length === 0 || !this.hasAttachmentSplit(groups)) {
+				new Notice("Nothing to split.");
+				return;
+			}
+			const counts = this.buildAttachmentTree(canvas, node, groups);
+			new Notice(`Split complete, created ${counts.cards} cards in ${counts.groups} groups.`);
+		} catch (error) {
+			console.error('Enhanced Canvas: split by attachments failed', error);
+			new Notice("Could not split the card.");
+		}
+	}
+
+	private async fileAttachmentGroups(file: TFile): Promise<ExplodeGroup[]> {
+		const raw = await this.plugin.app.vault.cachedRead(file);
+		const cache = this.plugin.app.metadataCache.getFileCache(file);
+		if (!cache) return this.textAttachmentGroups(raw, file.path, file.basename);
+		const lines = raw.split(/\r?\n/);
+		const bodyStart = (cache.frontmatterPosition?.end.line ?? -1) + 1;
+		const embeds = (cache.embeds ?? [])
+			.filter((embed) => embed.position.start.line >= bodyStart)
+			.map((embed): ResolvedEmbed | null => {
+				const { path, subpath } = this.splitLinkSubpath(embed.link);
+				let decoded = path;
+				try {
+					decoded = decodeURI(path);
+				} catch {
+					// keep the raw path
+				}
+				const target = this.plugin.app.metadataCache.getFirstLinkpathDest(decoded.trim(), file.path);
+				return target
+					? { line: embed.position.start.line, file: target, subpath, original: embed.original }
+					: null;
+			})
+			.filter((embed): embed is ResolvedEmbed => embed !== null);
+		const headings = [...(cache.headings ?? [])].sort((a, b) => a.position.start.line - b.position.start.line);
+		const sections: { label: string; level: number; chunks: AttachmentChunk[] }[] = [];
+
+		if (headings.length === 0) {
+			const chunks = this.fileChunks(lines, bodyStart, lines.length - 1, embeds);
+			if (chunks.length > 0) sections.push({ label: file.basename, level: 1, chunks });
+			return this.buildGroups(sections);
+		}
+
+		const firstHeadingLine = headings[0].position.start.line;
+		const preamble = this.fileChunks(lines, bodyStart, firstHeadingLine - 1, embeds);
+		if (preamble.length > 0) {
+			sections.push({ label: file.basename, level: headings[0].level, chunks: preamble });
+		}
+		headings.forEach((heading, index) => {
+			const nextLine = headings[index + 1]?.position.start.line ?? lines.length;
+			sections.push({
+				label: heading.heading,
+				level: heading.level,
+				// Setext headings span two lines; skip the underline too.
+				chunks: this.fileChunks(lines, heading.position.end.line + 1, nextLine - 1, embeds),
+			});
+		});
+		return this.buildGroups(sections);
+	}
+
+	private textAttachmentGroups(raw: string, sourcePath: string, label = "Text card"): ExplodeGroup[] {
+		const lines = raw.split(/\r?\n/);
+		const headings: { line: number; level: number; heading: string }[] = [];
+		let inFence = false;
+		for (let i = 0; i < lines.length; i++) {
+			const line = lines[i];
+			if (/^\s*(```|~~~)/.test(line)) {
+				inFence = !inFence;
+				continue;
+			}
+			if (inFence) continue;
+			const match = line.match(/^(#{1,6})\s+(.*)/);
+			if (match) headings.push({ line: i, level: match[1].length, heading: match[2] });
+		}
+
+		const sections: { label: string; level: number; chunks: AttachmentChunk[] }[] = [];
+		const chunksFor = (start: number, end: number) => this.textChunks(lines, start, end, sourcePath);
+
+		if (headings.length === 0) {
+			const chunks = chunksFor(0, lines.length - 1);
+			if (chunks.length > 0) sections.push({ label, level: 1, chunks });
+			return this.buildGroups(sections);
+		}
+
+		const preamble = chunksFor(0, headings[0].line - 1);
+		if (preamble.length > 0) {
+			sections.push({ label, level: headings[0].level, chunks: preamble });
+		}
+		headings.forEach((heading, index) => {
+			const nextLine = headings[index + 1]?.line ?? lines.length;
+			sections.push({
+				label: heading.heading,
+				level: heading.level,
+				chunks: chunksFor(heading.line + 1, nextLine - 1),
+			});
+		});
+		return this.buildGroups(sections);
+	}
+
+	/** Builds the heading tree from flat document-order sections. */
+	private buildGroups(sections: { label: string; level: number; chunks: AttachmentChunk[] }[]): ExplodeGroup[] {
+		const roots: ExplodeGroup[] = [];
+		const stack: ExplodeGroup[] = [];
+
+		for (const section of sections) {
+			const group: ExplodeGroup = { ...section, children: [] };
+			while (stack.length > 0 && stack[stack.length - 1].level >= group.level) stack.pop();
+			if (stack.length > 0) stack[stack.length - 1].children.push(group);
+			else roots.push(group);
+			stack.push(group);
+		}
+		return roots;
+	}
+
+	/** True when there is something to split: an attachment anywhere, or more than one heading group. */
+	private hasAttachmentSplit(groups: ExplodeGroup[]): boolean {
+		let count = 0;
+		let hasAttachment = false;
+		const visit = (group: ExplodeGroup) => {
+			count++;
+			if (group.chunks.some((chunk) => chunk.attachments.length > 0)) hasAttachment = true;
+			for (const child of group.children) visit(child);
+		};
+		for (const group of groups) visit(group);
+		return hasAttachment || count > 1;
+	}
+
+	private fileChunks(lines: string[], start: number, end: number, embeds: ResolvedEmbed[]): AttachmentChunk[] {
+		const byLine = new Map<number, ResolvedEmbed[]>();
+		for (const embed of embeds) {
+			if (embed.line < start || embed.line > end) continue;
+			const list = byLine.get(embed.line);
+			if (list) list.push(embed);
+			else byLine.set(embed.line, [embed]);
+		}
+
+		const chunks: AttachmentChunk[] = [];
+		let current: AttachmentChunk = { text: '', attachments: [] };
+		let textLines: string[] = [];
+
+		for (let i = start; i <= end; i++) {
+			const lineEmbeds = byLine.get(i);
+			if (!lineEmbeds) {
+				textLines.push(lines[i] ?? '');
+				continue;
+			}
+			current.text = textLines.join('\n');
+			chunks.push(current);
+			current = {
+				text: '',
+				attachments: lineEmbeds.map((embed) => ({ file: embed.file, subpath: embed.subpath })),
+			};
+			textLines = [this.stripFileEmbeds(lines[i] ?? '', lineEmbeds)];
+		}
+
+		current.text = textLines.join('\n');
+		chunks.push(current);
+		return this.normalizeChunks(chunks);
+	}
+
+	private textChunks(lines: string[], start: number, end: number, sourcePath: string): AttachmentChunk[] {
+		const chunks: AttachmentChunk[] = [];
+		let current: AttachmentChunk = { text: '', attachments: [] };
+		let textLines: string[] = [];
+		let inFence = false;
+
+		for (let i = start; i <= end; i++) {
+			const line = lines[i] ?? '';
+			if (/^\s*(```|~~~)/.test(line)) {
+				inFence = !inFence;
+				textLines.push(line);
+				continue;
+			}
+			if (inFence) {
+				textLines.push(line);
+				continue;
+			}
+			const embeds = this.textLineEmbeds(line, sourcePath);
+			if (embeds.length === 0) {
+				textLines.push(line);
+				continue;
+			}
+			current.text = textLines.join('\n');
+			chunks.push(current);
+			current = {
+				text: '',
+				attachments: embeds.map((embed) => ({ file: embed.file, subpath: embed.subpath })),
+			};
+			textLines = [this.stripTextEmbeds(line, embeds)];
+		}
+
+		current.text = textLines.join('\n');
+		chunks.push(current);
+		return this.normalizeChunks(chunks);
+	}
+
+	private textLineEmbeds(line: string, sourcePath: string): { file: TFile; subpath?: string; text: string; index: number }[] {
+		const found: { file: TFile; subpath?: string; text: string; index: number }[] = [];
+		for (const match of line.matchAll(EMBED_RE)) {
+			const raw = match[0];
+			let target: string | undefined;
+			if (match[1] !== undefined) {
+				target = match[1].split('|')[0];
+			} else if (match[3] !== undefined) {
+				let dest = match[3].trim();
+				if (dest.startsWith('<')) {
+					const close = dest.indexOf('>');
+					dest = close === -1 ? dest.slice(1) : dest.slice(1, close);
+				} else {
+					dest = dest.split(/\s/)[0];
+				}
+				if (dest.includes('://')) continue;
+				target = dest;
+			}
+			if (!target) continue;
+			const { path, subpath } = this.splitLinkSubpath(target);
+			let decoded = path;
+			try {
+				decoded = decodeURI(path);
+			} catch {
+				// keep the raw path
+			}
+			const file = this.plugin.app.metadataCache.getFirstLinkpathDest(decoded.trim(), sourcePath);
+			if (file) found.push({ file, subpath, text: raw, index: match.index ?? 0 });
+		}
+		return found;
+	}
+
+	private stripFileEmbeds(line: string, embeds: ResolvedEmbed[]): string {
+		let out = line;
+		for (const embed of embeds) out = out.replace(embed.original, '');
+		return out;
+	}
+
+	private stripTextEmbeds(line: string, embeds: { index: number; text: string }[]): string {
+		let out = line;
+		for (const embed of [...embeds].sort((a, b) => b.index - a.index)) {
+			out = out.slice(0, embed.index) + out.slice(embed.index + embed.text.length);
+		}
+		return out;
+	}
+
+	private splitLinkSubpath(link: string): { path: string; subpath?: string } {
+		const hash = link.indexOf('#');
+		return hash === -1 ? { path: link } : { path: link.slice(0, hash), subpath: link.slice(hash) };
+	}
+
+	private normalizeChunks(chunks: AttachmentChunk[]): AttachmentChunk[] {
+		return chunks
+			.map((chunk) => ({
+				text: chunk.text.replace(/^(?:[ \t]*\r?\n)+/, '').replace(/\s+$/, ''),
+				attachments: chunk.attachments,
+			}))
+			.filter((chunk) => chunk.text.length > 0 || chunk.attachments.length > 0);
+	}
+
+	private buildAttachmentTree(
+		canvas: Canvas,
+		originalNode: CanvasNode,
+		groups: ExplodeGroup[],
+	): { cards: number; groups: number } {
+		const currentData = canvas.getData();
+		const originalData: Partial<CanvasNodeData> = currentData.nodes.find((node) => node.id === originalNode.id) ?? {};
+		const width = Math.max(originalNode.width ?? 0, DEFAULT_WIDTH);
+		const baseX = originalNode.x;
+		const baseY = originalNode.y;
+		const layoutRoots = groups.map((group) => this.buildLayoutGroup(group, originalData, width));
+
+		let rootY = baseY;
+		for (const root of layoutRoots) {
+			this.positionLayoutNode(root, baseX, rootY, width);
+			rootY = root.groupData.y + root.groupData.height + GAP_Y;
+		}
+
+		const groupsData: CanvasGroupData[] = [];
+		const cardsData: AllCanvasNodeData[] = [];
+		for (const root of layoutRoots) this.collectLayout(root, groupsData, cardsData);
+
+		currentData.nodes = currentData.nodes.filter((node) => node.id !== originalNode.id);
+		currentData.edges = currentData.edges.filter((edge) =>
+			edge.fromNode !== originalNode.id && edge.toNode !== originalNode.id
+		);
+		currentData.nodes.push(...groupsData, ...cardsData);
+		canvas.setData(currentData);
+		canvas.requestSave(false);
+
+		const createdData: AllCanvasNodeData[] = [...groupsData, ...cardsData];
+		const selected = cardsData
+			.map((data) => canvas.nodes.get(data.id))
+			.filter((node): node is CanvasNode => node !== undefined);
+		if (selected.length > 0) {
+			selectCanvasNodes(canvas, selected);
+			canvas.zoomToSelection();
+		}
+
+		if (this.plugin.settings.autoResizeOnSplit && cardsData.some((data) => data.type === 'text')) {
+			this.realignAttachmentGroups(canvas, baseX, baseY, width, layoutRoots, createdData).catch(console.error);
+		}
+
+		return { cards: cardsData.length, groups: groupsData.length };
+	}
+
+	private buildLayoutGroup(group: ExplodeGroup, originalData: Partial<CanvasNodeData>, width: number): LayoutNode {
+		// Group labels are snapshots: a heading rename in the note won't update them.
+		const groupData: CanvasGroupData = {
+			id: randomId(),
+			type: 'group',
+			label: group.label,
+			x: 0,
+			y: 0,
+			width: 0,
+			height: 0,
+		};
+		const cards: AllCanvasNodeData[] = [];
+
+		for (const chunk of group.chunks) {
+			for (const attachment of chunk.attachments) {
+				cards.push({
+					...originalData,
+					type: 'file',
+					file: attachment.file.path,
+					subpath: attachment.subpath,
+					text: undefined,
+					id: randomId(),
+					x: 0,
+					y: 0,
+					width: this.plugin.settings.defaultFileNodeWidth,
+					height: this.plugin.settings.defaultFileNodeHeight,
+				});
+			}
+			const text = chunk.text.trim();
+			if (text) {
+				cards.push({
+					...originalData,
+					type: 'text',
+					text,
+					file: undefined,
+					subpath: undefined,
+					id: randomId(),
+					x: 0,
+					y: 0,
+					width,
+					height: LEAF_HEIGHT,
+				});
+			}
+		}
+
+		const children = group.children.map((child) => this.buildLayoutGroup(child, originalData, width));
+		return { groupData, cards, children };
+	}
+
+	/** Places a group's cards in a fan (rows of FAN_COLUMNS) and its child groups below, indented. */
+	private positionLayoutNode(layout: LayoutNode, x: number, y: number, width: number): void {
+		const group = layout.groupData;
+		group.x = x;
+		group.y = y;
+		const contentX = x + GROUP_PAD;
+		const contentY = y + GROUP_LABEL_HEIGHT;
+		let rowTop = contentY;
+		let rowHeight = 0;
+		let column = 0;
+		let cursorX = contentX;
+		let maxRight = contentX + width;
+
+		for (const card of layout.cards) {
+			if (column === FAN_COLUMNS) {
+				column = 0;
+				cursorX = contentX;
+				rowTop += rowHeight + GAP_Y;
+				rowHeight = 0;
+			}
+			card.x = cursorX;
+			card.y = rowTop;
+			cursorX += card.width + GAP_X;
+			rowHeight = Math.max(rowHeight, card.height);
+			maxRight = Math.max(maxRight, card.x + card.width);
+			column++;
+		}
+
+		const hasCards = layout.cards.length > 0;
+		let contentBottom = hasCards ? rowTop + rowHeight : contentY;
+		let childY = hasCards ? contentBottom + GAP_Y : contentY;
+		const childX = contentX + width + GAP_X;
+
+		for (const child of layout.children) {
+			this.positionLayoutNode(child, childX, childY, width);
+			maxRight = Math.max(maxRight, child.groupData.x + child.groupData.width);
+			contentBottom = child.groupData.y + child.groupData.height;
+			childY = contentBottom + GAP_Y;
+		}
+
+		group.width = Math.max(maxRight - x + GROUP_PAD, width + GROUP_PAD * 2);
+		group.height = Math.max(contentBottom - y + GROUP_PAD, GROUP_LABEL_HEIGHT + GROUP_EMPTY_HEIGHT + GROUP_PAD);
+	}
+
+	private collectLayout(layout: LayoutNode, groups: CanvasGroupData[], cards: AllCanvasNodeData[]): void {
+		groups.push(layout.groupData);
+		cards.push(...layout.cards);
+		for (const child of layout.children) this.collectLayout(child, groups, cards);
+	}
+
+	/** Fits text chunk cards to their content, then recomputes the group boxes around them. */
+	private async realignAttachmentGroups(
+		canvas: Canvas,
+		baseX: number,
+		baseY: number,
+		width: number,
+		layoutRoots: LayoutNode[],
+		createdData: AllCanvasNodeData[],
+	): Promise<void> {
+		if (!canvas || !canvas.nodes) return;
+		const view = canvas.view;
+		const file = view?.file;
+		const textData = createdData.filter((data) => data.type === 'text');
+		const leaves = textData
+			.map((data) => canvas.nodes.get(data.id))
+			.filter((node): node is CanvasNode => node !== undefined);
+		if (leaves.length === 0) return;
+
+		const mockEvent = createMockEvent();
+		const clamped = new Set<string>();
+
+		try {
+			await Promise.all(leaves.map((node) => this.mountAndWaitForRender(node)));
+
+			if (canvas.view !== view || view?.file !== file || !view?.containerEl.isConnected) return;
+			// Cards only: Obsidian may clamp a group's box after setData, which would
+			// otherwise look like a user edit and skip the realign.
+			const untouched = createdData
+				.filter((data) => data.type !== 'group')
+				.every((data) => {
+					const live = canvas.nodes.get(data.id);
+					return live && live.x === data.x && live.y === data.y && live.width === data.width && live.height === data.height;
+				});
+			if (!untouched) return;
+
+			for (const node of leaves) {
+				if (node.isContentMounted && typeof node.onResizeDblclick === 'function') {
+					node.onResizeDblclick(mockEvent, "bottom");
+				}
+				node.autoHeightEnabled = true;
+			}
+		} finally {
+			for (const node of leaves) node.alwaysKeepLoaded = false;
+		}
+
+		const maxHeight = this.plugin.settings.maxAutoResizeHeight || FALLBACK_MAX_AUTO_RESIZE_HEIGHT;
+		for (const data of textData) {
+			const live = canvas.nodes.get(data.id);
+			const rawHeight = (live && live.height > 0)
+				? live.height
+				: (live?.nodeEl?.offsetHeight || LEAF_HEIGHT);
+			data.height = Math.min(rawHeight, maxHeight);
+			if (rawHeight > maxHeight) clamped.add(data.id);
+		}
+
+		let rootY = baseY;
+		for (const root of layoutRoots) {
+			this.positionLayoutNode(root, baseX, rootY, width);
+			rootY = root.groupData.y + root.groupData.height + GAP_Y;
+		}
+
+		const currentData = canvas.getData();
+		const byId = new Map(createdData.map((data) => [data.id, data]));
+		let modified = false;
+		for (const nodeData of currentData.nodes) {
+			const source = byId.get(nodeData.id);
+			if (!source) continue;
+			nodeData.x = source.x;
+			nodeData.y = source.y;
+			nodeData.width = source.width;
+			nodeData.height = source.height;
+			modified = true;
+		}
+
+		if (modified) {
+			canvas.requestPushHistory?.cancel();
+			canvas.setData(currentData);
+			canvas.requestSave(false);
+		}
+
+		for (const data of textData) {
+			const live = canvas.nodes.get(data.id);
+			if (live) live.autoHeightEnabled = !clamped.has(data.id);
+		}
+
+		const selected = createdData
+			.filter((data) => data.type !== 'group')
+			.map((data) => canvas.nodes.get(data.id))
+			.filter((node): node is CanvasNode => node !== undefined);
+		selectCanvasNodes(canvas, selected);
+		canvas.zoomToSelection();
 	}
 }

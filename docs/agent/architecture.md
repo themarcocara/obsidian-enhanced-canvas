@@ -157,7 +157,11 @@ are safe.
   and image-text / OCR engine / core search bindings.
 - `CanvasExploder.ts` — file/text node → heading-tree of connected nodes. Supports
   optional auto-resizing leaf cards and realigning tree vertically, and (setting
-  `chooseHeadingLevelOnSplit`) a `SuggestModal` to cap the split depth. Layout constants at top.
+  `chooseHeadingLevelOnSplit`) a `SuggestModal` to cap the split depth. A second menu
+  item, *Split by headings and attachments*, builds nested `group` nodes (one per
+  heading, labeled) with a positional fan of text chunks and live `file` nodes for each
+  embed; no edges, no `#subpath` heading nodes. Text chunks auto-resize and group boxes
+  are recomputed after measuring. Layout constants at top.
 - `CanvasTagImport.ts` + `AdvancedTagSuggestModal.ts` — import tagged notes into a
   canvas. Tag completion uses Obsidian's `AbstractInputSuggest`, completing the word
   under the cursor.

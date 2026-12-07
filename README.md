@@ -11,6 +11,7 @@
 | [Find in Canvas](#find-in-canvas) | Highlights the cards that contain a word or link to a note | **Cmd/Ctrl+F** in a Canvas |
 | [Search Text in Images and PDFs](#search-text-in-images-and-pdfs) | Searches the text inside images (OCR) and PDFs, on your computer | Click the ribbon icon (on by default) |
 | [Split Card by Headings](#split-card-by-headings) | Splits one card into a tree of cards, one per heading | Right-click a card → **Split by headings** |
+| [Split Card by Headings and Attachments](#split-card-by-headings-and-attachments) | Groups by heading and turns each embedded file into its own card | Right-click a card → **Split by headings and attachments** |
 | [Add Notes by Tag](#add-notes-by-tag) | Adds every note that matches a tag query | Right-click the Canvas → **Add notes by tag...** |
 | [Send Note to Canvas](#send-note-to-canvas) | Sends the current note to a Canvas | **Send to Canvas** command |
 | [Auto-Resize Card](#auto-resize-card) | Keeps a card's height fitted to its text | Double-click the card's bottom edge |
@@ -162,6 +163,15 @@ Splits one card into a tree of cards, one per heading. Right-click a note card o
 -   *Auto-resize leaf cards on split*: fits each new card's height to its text. *Max auto-resize height* caps it; longer content scrolls.
 
 ![SplitNode](./Attachments/split.gif)
+
+### Split Card by Headings and Attachments
+
+Splits one card into nested groups, one per heading, then into cards at every embedded file. Right-click a note card or a text card and choose **Split by headings and attachments**.
+
+-   Each heading becomes a group node labeled with the heading; groups nest and indent by level.
+-   Content before the first heading is labeled with the note name (or "Text card").
+-   Text before the first embed, and text after each embed, becomes a text card. Each embedded file becomes its own live card.
+-   Splitting is one-time: re-run it after changing headings or embeds. Renaming an embedded file updates its card; renaming a heading does not update the group label.
 
 ### Add Notes by Tag
 
