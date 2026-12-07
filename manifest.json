@@ -1,11 +1,10 @@
 {
 	"id": "enhanced-canvas",
-	"name": "Enhanced Canvas",
+	"name": "Enhanced Canvas (themarcocara)",
 	"version": "1.0.45",
 	"minAppVersion": "1.8.7",
 	"description": "When creating links on Canvas, automatically add properties and Markdown links to notes. A command automatically creates canvas links based on Markdown links, and it adjusts all links to use the shortest path.",
-	"author": "RobertttBS",
-	"authorUrl": "https://github.com/RobertttBS/",
-	"fundingUrl": "https://buymeacoffee.com/robertttbs",
+	"author": "Marco Cara",
+	"authorUrl": "https://github.com/themarcocara/",
 	"isDesktopOnly": false
 }

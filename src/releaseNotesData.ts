@@ -73,5 +73,5 @@ Hides the properties panel inside Canvas cards and embedded notes.
 
 Reopen this guide anytime with the **Show feature guide** command.
 
-[Details on GitHub](https://github.com/RobertttBS/obsidian-enhanced-canvas)
+[Details on GitHub](https://github.com/themarcocara/obsidian-enhanced-canvas)
 `;

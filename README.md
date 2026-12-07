@@ -1,4 +1,4 @@
-# Enhanced Canvas
+# Enhanced Canvas (themarcocara)
 
 > This Obsidian plugin enhances Obsidian Canvas with features I find essential.
 
@@ -226,7 +226,3 @@ Search for "Enhanced Canvas" in the community plugins and install it. Once enabl
 ## Contributing
 
 All contributions are welcome!
-
-## Say Thank You
-
-If you are enjoying Enhanced Canvas, then please support my work and enthusiasm by buying me a coffee on https://buymeacoffee.com/robertttbs.

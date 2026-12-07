@@ -18,10 +18,11 @@ export class ReleaseNotesModal extends Modal {
     onOpen() {
         const { contentEl, titleEl } = this;
 
+        const pluginName = this.plugin.manifest.name;
         titleEl.setText(
             this.isNewInstall
-            ? "Welcome to Enhanced Canvas"
-            : `Enhanced Canvas updated to v${this.version}`
+            ? `Welcome to ${pluginName}`
+            : `${pluginName} updated to v${this.version}`
         );
 
         contentEl.classList.add("enhanced-canvas-release-notes");
