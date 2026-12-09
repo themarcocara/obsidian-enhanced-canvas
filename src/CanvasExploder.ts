@@ -968,6 +968,8 @@ export class CanvasExploder {
 		let maxRight = contentX + width;
 		let sectionTop = contentY;
 		const sections = this.buildLayoutSections(layout.cards);
+		const hasText = sections.some((section) => section.text !== undefined);
+		const gridColumnX = contentX + width + GAP_X;
 
 		for (const section of sections) {
 			const text = section.text;
@@ -979,7 +981,14 @@ export class CanvasExploder {
 				maxRight = Math.max(maxRight, text.x + text.width);
 			}
 
-			const gridX = text ? contentX + text.width + GAP_X : contentX;
+			// No text nodes at all: attachments use the full width from the left padding.
+			// With text nodes, every grid aligns in the text column; a leading attachment
+			// (no preamble text) leaves the text column empty to its left.
+			const gridX = text
+				? contentX + text.width + GAP_X
+				: hasText
+					? gridColumnX
+					: contentX;
 			let rowTop = sectionTop;
 			let rowHeight = 0;
 			let columns = 0;
