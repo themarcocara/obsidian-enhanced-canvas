@@ -169,6 +169,7 @@ Splits one card into a tree of cards, one per heading. Right-click a note card o
 Splits one card into nested groups, one per heading, then into cards at every embedded file. Right-click a note card or a text card and choose **Split by headings and attachments**.
 
 -   Each heading becomes a group node labeled with the heading; groups nest and indent by level.
+-   Cards sit in a three-column grid, left to right and down; each row is as tall as its tallest card.
 -   Content before the first heading is labeled with the note name (or "Text card").
 -   Text before the first embed, and text after each embed, becomes a text card. Each embedded file becomes its own live card.
 -   Splitting is one-time: re-run it after changing headings or embeds. Renaming an embedded file updates its card; renaming a heading does not update the group label.

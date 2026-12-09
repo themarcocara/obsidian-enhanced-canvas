@@ -24,9 +24,12 @@ const RENDER_TIMEOUT_MS = 2000;
 const FALLBACK_MAX_AUTO_RESIZE_HEIGHT = 1000;
 
 const GROUP_PAD = 24;
-const GROUP_LABEL_HEIGHT = 36;
+const GROUP_TOP_MARGIN = 12;
+// Obsidian draws a group's label above its box, so reserve room before the next group.
+const GROUP_LABEL_CLEARANCE = 28;
 const GROUP_EMPTY_HEIGHT = 24;
 const FAN_COLUMNS = 3;
+const FILE_SETTLE_MS = 150;
 const ATTACHMENT_TITLE = "Split by headings and attachments";
 const EMBED_RE = /!\[\[([^\]]+?)\]\]|!\[([^\]]*)\]\((\s*<[^>]*>[^)]*|[^)]+)\)/g;
 
@@ -625,11 +628,13 @@ export class CanvasExploder {
 		}
 		headings.forEach((heading, index) => {
 			const nextLine = headings[index + 1]?.position.start.line ?? lines.length;
+			// Setext headings span two lines; skip the underline too. Guard against a
+			// cache position that would start the body before the heading line.
+			const bodyStartLine = Math.max(heading.position.start.line + 1, heading.position.end.line + 1);
 			sections.push({
 				label: heading.heading,
 				level: heading.level,
-				// Setext headings span two lines; skip the underline too.
-				chunks: this.fileChunks(lines, heading.position.end.line + 1, nextLine - 1, embeds),
+				chunks: this.fileChunks(lines, bodyStartLine, nextLine - 1, embeds),
 			});
 		});
 		return this.buildGroups(sections);
@@ -703,9 +708,13 @@ export class CanvasExploder {
 	}
 
 	private fileChunks(lines: string[], start: number, end: number, embeds: ResolvedEmbed[]): AttachmentChunk[] {
+		const from = Math.max(0, start);
+		const to = Math.min(lines.length - 1, end);
+		if (from > to) return [];
+
 		const byLine = new Map<number, ResolvedEmbed[]>();
 		for (const embed of embeds) {
-			if (embed.line < start || embed.line > end) continue;
+			if (embed.line < from || embed.line > to) continue;
 			const list = byLine.get(embed.line);
 			if (list) list.push(embed);
 			else byLine.set(embed.line, [embed]);
@@ -715,7 +724,7 @@ export class CanvasExploder {
 		let current: AttachmentChunk = { text: '', attachments: [] };
 		let textLines: string[] = [];
 
-		for (let i = start; i <= end; i++) {
+		for (let i = from; i <= to; i++) {
 			const lineEmbeds = byLine.get(i);
 			if (!lineEmbeds) {
 				textLines.push(lines[i] ?? '');
@@ -736,12 +745,16 @@ export class CanvasExploder {
 	}
 
 	private textChunks(lines: string[], start: number, end: number, sourcePath: string): AttachmentChunk[] {
+		const from = Math.max(0, start);
+		const to = Math.min(lines.length - 1, end);
+		if (from > to) return [];
+
 		const chunks: AttachmentChunk[] = [];
 		let current: AttachmentChunk = { text: '', attachments: [] };
 		let textLines: string[] = [];
 		let inFence = false;
 
-		for (let i = start; i <= end; i++) {
+		for (let i = from; i <= to; i++) {
 			const line = lines[i] ?? '';
 			if (/^\s*(```|~~~)/.test(line)) {
 				inFence = !inFence;
@@ -846,7 +859,7 @@ export class CanvasExploder {
 		let rootY = baseY;
 		for (const root of layoutRoots) {
 			this.positionLayoutNode(root, baseX, rootY, width);
-			rootY = root.groupData.y + root.groupData.height + GAP_Y;
+			rootY = root.groupData.y + root.groupData.height + GROUP_LABEL_CLEARANCE + GAP_Y;
 		}
 
 		const groupsData: CanvasGroupData[] = [];
@@ -870,7 +883,8 @@ export class CanvasExploder {
 			canvas.zoomToSelection();
 		}
 
-		if (this.plugin.settings.autoResizeOnSplit && cardsData.some((data) => data.type === 'text')) {
+		const hasFileCards = cardsData.some((data) => data.type === 'file');
+		if (hasFileCards || (this.plugin.settings.autoResizeOnSplit && cardsData.some((data) => data.type === 'text'))) {
 			this.realignAttachmentGroups(canvas, baseX, baseY, width, layoutRoots, createdData).catch(console.error);
 		}
 
@@ -889,35 +903,35 @@ export class CanvasExploder {
 			height: 0,
 		};
 		const cards: AllCanvasNodeData[] = [];
+		const color = typeof originalData.color === 'string' ? originalData.color : undefined;
 
 		for (const chunk of group.chunks) {
 			for (const attachment of chunk.attachments) {
+				// Build each card from scratch: a text node must not carry a `file` key
+				// (even undefined), or Obsidian may classify it as an empty file node.
 				cards.push({
-					...originalData,
+					id: randomId(),
 					type: 'file',
 					file: attachment.file.path,
-					subpath: attachment.subpath,
-					text: undefined,
-					id: randomId(),
+					...(attachment.subpath ? { subpath: attachment.subpath } : {}),
 					x: 0,
 					y: 0,
 					width: this.plugin.settings.defaultFileNodeWidth,
 					height: this.plugin.settings.defaultFileNodeHeight,
+					...(color ? { color } : {}),
 				});
 			}
 			const text = chunk.text.trim();
 			if (text) {
 				cards.push({
-					...originalData,
+					id: randomId(),
 					type: 'text',
 					text,
-					file: undefined,
-					subpath: undefined,
-					id: randomId(),
 					x: 0,
 					y: 0,
 					width,
 					height: LEAF_HEIGHT,
+					...(color ? { color } : {}),
 				});
 			}
 		}
@@ -926,48 +940,47 @@ export class CanvasExploder {
 		return { groupData, cards, children };
 	}
 
-	/** Places a group's cards in a fan (rows of FAN_COLUMNS) and its child groups below, indented. */
+	/** Places a group's cards in a 3-column grid and its child groups below, indented. */
 	private positionLayoutNode(layout: LayoutNode, x: number, y: number, width: number): void {
 		const group = layout.groupData;
 		group.x = x;
 		group.y = y;
 		const contentX = x + GROUP_PAD;
-		const contentY = y + GROUP_LABEL_HEIGHT;
-		let rowTop = contentY;
-		let rowHeight = 0;
-		let column = 0;
-		let cursorX = contentX;
-		let maxRight = contentX + width;
+		const contentY = y + GROUP_TOP_MARGIN;
+		const columnWidth = Math.max(
+			width,
+			this.plugin.settings.defaultFileNodeWidth,
+			...layout.cards.map((card) => card.width),
+		);
+		let contentBottom = contentY;
+		let maxRight = contentX + columnWidth;
 
-		for (const card of layout.cards) {
-			if (column === FAN_COLUMNS) {
-				column = 0;
-				cursorX = contentX;
-				rowTop += rowHeight + GAP_Y;
-				rowHeight = 0;
-			}
-			card.x = cursorX;
-			card.y = rowTop;
-			cursorX += card.width + GAP_X;
-			rowHeight = Math.max(rowHeight, card.height);
-			maxRight = Math.max(maxRight, card.x + card.width);
-			column++;
+		for (let i = 0; i < layout.cards.length; i += FAN_COLUMNS) {
+			const row = layout.cards.slice(i, i + FAN_COLUMNS);
+			const rowHeight = Math.max(...row.map((card) => card.height));
+			row.forEach((card, column) => {
+				card.x = contentX + column * (columnWidth + GAP_X);
+				card.y = contentBottom;
+				maxRight = Math.max(maxRight, card.x + card.width);
+			});
+			contentBottom += rowHeight + GAP_Y;
 		}
+		if (layout.cards.length > 0) contentBottom -= GAP_Y;
 
-		const hasCards = layout.cards.length > 0;
-		let contentBottom = hasCards ? rowTop + rowHeight : contentY;
-		let childY = hasCards ? contentBottom + GAP_Y : contentY;
-		const childX = contentX + width + GAP_X;
-
+		let childY = contentBottom + GROUP_LABEL_CLEARANCE + GAP_Y;
+		const childX = contentX + columnWidth + GAP_X;
 		for (const child of layout.children) {
 			this.positionLayoutNode(child, childX, childY, width);
 			maxRight = Math.max(maxRight, child.groupData.x + child.groupData.width);
 			contentBottom = child.groupData.y + child.groupData.height;
-			childY = contentBottom + GAP_Y;
+			childY = contentBottom + GROUP_LABEL_CLEARANCE + GAP_Y;
 		}
 
-		group.width = Math.max(maxRight - x + GROUP_PAD, width + GROUP_PAD * 2);
-		group.height = Math.max(contentBottom - y + GROUP_PAD, GROUP_LABEL_HEIGHT + GROUP_EMPTY_HEIGHT + GROUP_PAD);
+		group.width = Math.max(maxRight - x + GROUP_PAD, columnWidth + GROUP_PAD * 2);
+		group.height = Math.max(
+			contentBottom - y + GROUP_PAD,
+			GROUP_TOP_MARGIN + GROUP_EMPTY_HEIGHT + GROUP_PAD,
+		);
 	}
 
 	private collectLayout(layout: LayoutNode, groups: CanvasGroupData[], cards: AllCanvasNodeData[]): void {
@@ -988,8 +1001,9 @@ export class CanvasExploder {
 		if (!canvas || !canvas.nodes) return;
 		const view = canvas.view;
 		const file = view?.file;
-		const textData = createdData.filter((data) => data.type === 'text');
-		const leaves = textData
+		const leafData = createdData.filter((data) => data.type === 'text' || data.type === 'file');
+		const textData = leafData.filter((data) => data.type === 'text');
+		const leaves = leafData
 			.map((data) => canvas.nodes.get(data.id))
 			.filter((node): node is CanvasNode => node !== undefined);
 		if (leaves.length === 0) return;
@@ -999,6 +1013,10 @@ export class CanvasExploder {
 
 		try {
 			await Promise.all(leaves.map((node) => this.mountAndWaitForRender(node)));
+			// File cards (images/PDFs) settle to their rendered aspect ratio after mount.
+			if (leafData.some((data) => data.type === 'file')) {
+				await new Promise<void>((resolve) => window.setTimeout(resolve, FILE_SETTLE_MS));
+			}
 
 			if (canvas.view !== view || view?.file !== file || !view?.containerEl.isConnected) return;
 			// Cards only: Obsidian may clamp a group's box after setData, which would
@@ -1007,37 +1025,54 @@ export class CanvasExploder {
 				.filter((data) => data.type !== 'group')
 				.every((data) => {
 					const live = canvas.nodes.get(data.id);
-					return live && live.x === data.x && live.y === data.y && live.width === data.width && live.height === data.height;
+					if (!live) return false;
+					if (live.x !== data.x || live.y !== data.y || live.width !== data.width) return false;
+					// Image/PDF cards settle to their aspect ratio; only text heights are ours.
+					return data.type === 'file' || live.height === data.height;
 				});
 			if (!untouched) return;
 
-			for (const node of leaves) {
-				if (node.isContentMounted && typeof node.onResizeDblclick === 'function') {
-					node.onResizeDblclick(mockEvent, "bottom");
+			if (this.plugin.settings.autoResizeOnSplit) {
+				for (const data of textData) {
+					const node = canvas.nodes.get(data.id);
+					if (!node) continue;
+					if (node.isContentMounted && typeof node.onResizeDblclick === 'function') {
+						node.onResizeDblclick(mockEvent, "bottom");
+					}
+					node.autoHeightEnabled = true;
 				}
-				node.autoHeightEnabled = true;
 			}
 		} finally {
 			for (const node of leaves) node.alwaysKeepLoaded = false;
 		}
 
 		const maxHeight = this.plugin.settings.maxAutoResizeHeight || FALLBACK_MAX_AUTO_RESIZE_HEIGHT;
-		for (const data of textData) {
+		for (const data of leafData) {
 			const live = canvas.nodes.get(data.id);
+			const fallback = data.type === 'text' ? LEAF_HEIGHT : data.height;
 			const rawHeight = (live && live.height > 0)
 				? live.height
-				: (live?.nodeEl?.offsetHeight || LEAF_HEIGHT);
-			data.height = Math.min(rawHeight, maxHeight);
-			if (rawHeight > maxHeight) clamped.add(data.id);
+				: (live?.nodeEl?.offsetHeight || fallback);
+			if (data.type === 'text') {
+				data.height = Math.min(rawHeight, maxHeight);
+				if (rawHeight > maxHeight) clamped.add(data.id);
+			} else {
+				data.height = rawHeight;
+			}
 		}
 
 		let rootY = baseY;
 		for (const root of layoutRoots) {
 			this.positionLayoutNode(root, baseX, rootY, width);
-			rootY = root.groupData.y + root.groupData.height + GAP_Y;
+			rootY = root.groupData.y + root.groupData.height + GROUP_LABEL_CLEARANCE + GAP_Y;
 		}
 
 		const currentData = canvas.getData();
+		const currentIds = new Set(currentData.nodes.map((node) => node.id));
+		// Never write a partial snapshot: if the canvas hasn't applied the first
+		// setData yet, its data would drop every new node and save an empty canvas.
+		if (!createdData.every((data) => currentIds.has(data.id))) return;
+
 		const byId = new Map(createdData.map((data) => [data.id, data]));
 		let modified = false;
 		for (const nodeData of currentData.nodes) {
@@ -1056,9 +1091,11 @@ export class CanvasExploder {
 			canvas.requestSave(false);
 		}
 
-		for (const data of textData) {
-			const live = canvas.nodes.get(data.id);
-			if (live) live.autoHeightEnabled = !clamped.has(data.id);
+		if (this.plugin.settings.autoResizeOnSplit) {
+			for (const data of textData) {
+				const live = canvas.nodes.get(data.id);
+				if (live) live.autoHeightEnabled = !clamped.has(data.id);
+			}
 		}
 
 		const selected = createdData
