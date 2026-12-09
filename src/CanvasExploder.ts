@@ -10,7 +10,7 @@ import { AllCanvasNodeData, CanvasEdgeData, CanvasGroupData, CanvasNodeData } fr
 
 import EnhancedCanvas from '../main';
 import { Canvas, CanvasNode } from '../Canvas';
-import { createMockEvent, getActiveCanvas, selectCanvasNodes } from './CanvasUtils';
+import { createMockEvent, getActiveCanvas, isRecord, parseJsonUnknown, selectCanvasNodes } from './CanvasUtils';
 import { randomId } from './utils';
 
 const HEADING_LIMIT = 10;
@@ -30,6 +30,7 @@ const GROUP_LABEL_CLEARANCE = 28;
 const GROUP_EMPTY_HEIGHT = 24;
 const FAN_COLUMNS = 3;
 const FILE_SETTLE_MS = 150;
+const SAVE_CHECK_MS = 2000;
 const ATTACHMENT_TITLE = "Split by headings and attachments";
 const EMBED_RE = /!\[\[([^\]]+?)\]\]|!\[([^\]]*)\]\((\s*<[^>]*>[^)]*|[^)]+)\)/g;
 
@@ -873,6 +874,7 @@ export class CanvasExploder {
 		currentData.nodes.push(...groupsData, ...cardsData);
 		canvas.setData(currentData);
 		canvas.requestSave(false);
+		this.scheduleCanvasSaveCheck(canvas, JSON.stringify(canvas.getData()));
 
 		const createdData: AllCanvasNodeData[] = [...groupsData, ...cardsData];
 		const selected = cardsData
@@ -1067,28 +1069,23 @@ export class CanvasExploder {
 			rootY = root.groupData.y + root.groupData.height + GROUP_LABEL_CLEARANCE + GAP_Y;
 		}
 
-		const currentData = canvas.getData();
-		const currentIds = new Set(currentData.nodes.map((node) => node.id));
-		// Never write a partial snapshot: if the canvas hasn't applied the first
-		// setData yet, its data would drop every new node and save an empty canvas.
-		if (!createdData.every((data) => currentIds.has(data.id))) return;
-
-		const byId = new Map(createdData.map((data) => [data.id, data]));
+		// Move/resize the live nodes in place. Replacing the whole data object a
+		// second time during the async resize was the save race that could wipe the
+		// canvas on mobile: a second setData while the view is reloading writes an
+		// empty snapshot. One data write, then geometry updates on live nodes.
 		let modified = false;
-		for (const nodeData of currentData.nodes) {
-			const source = byId.get(nodeData.id);
-			if (!source) continue;
-			nodeData.x = source.x;
-			nodeData.y = source.y;
-			nodeData.width = source.width;
-			nodeData.height = source.height;
+		for (const data of createdData) {
+			const live = canvas.nodes.get(data.id);
+			if (!live) continue;
+			if (live.x === data.x && live.y === data.y && live.width === data.width && live.height === data.height) continue;
+			live.moveAndResize({ x: data.x, y: data.y, width: data.width, height: data.height });
 			modified = true;
 		}
 
 		if (modified) {
 			canvas.requestPushHistory?.cancel();
-			canvas.setData(currentData);
 			canvas.requestSave(false);
+			this.scheduleCanvasSaveCheck(canvas, JSON.stringify(canvas.getData()));
 		}
 
 		if (this.plugin.settings.autoResizeOnSplit) {
@@ -1104,5 +1101,28 @@ export class CanvasExploder {
 			.filter((node): node is CanvasNode => node !== undefined);
 		selectCanvasNodes(canvas, selected);
 		canvas.zoomToSelection();
+	}
+
+	/**
+	 * Safety net for a save that lands while the view is reloading: if the canvas
+	 * file ends up unparseable, write the split result back. Only repairs invalid
+	 * JSON, never a valid empty canvas the user cleared.
+	 */
+	private scheduleCanvasSaveCheck(canvas: Canvas, expected: string): void {
+		void (async () => {
+			await new Promise<void>((resolve) => window.setTimeout(resolve, SAVE_CHECK_MS));
+			const file = canvas.view?.file;
+			if (!file) return;
+			const target = this.plugin.app.vault.getAbstractFileByPath(file.path);
+			if (!(target instanceof TFile)) return;
+			try {
+				const parsed = parseJsonUnknown(await this.plugin.app.vault.read(target));
+				if (isRecord(parsed) && Array.isArray(parsed.nodes)) return;
+			} catch {
+				// fall through to the repair
+			}
+			console.warn('Enhanced Canvas: canvas saved unreadable; restoring the split result.');
+			await this.plugin.app.vault.modify(target, expected);
+		})().catch(console.error);
 	}
 }
