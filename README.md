@@ -173,6 +173,7 @@ Splits one card into nested groups, one per heading, then into cards at every em
 -   Content before the first heading is labeled with the note name (or "Text card").
 -   Text before the first embed, and text after each embed, becomes a text card. Each embedded file becomes its own live card.
 -   Splitting is one-time: re-run it after changing headings or embeds. Renaming an embedded file updates its card; renaming a heading does not update the group label.
+-   **Kurotsuki Sync conflict:** disable Kurotsuki Sync before splitting. It keeps a stale copy of the canvas and overwrites the split when you leave the canvas.
 
 ### Add Notes by Tag
 

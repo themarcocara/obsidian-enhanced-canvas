@@ -30,7 +30,8 @@ const GROUP_LABEL_CLEARANCE = 28;
 const GROUP_EMPTY_HEIGHT = 24;
 const FAN_COLUMNS = 3;
 const FILE_SETTLE_MS = 150;
-const SAVE_CHECK_MS = 2000;
+const SAVE_CHECK_EARLY_MS = 600;
+const SAVE_CHECK_MS = 2200;
 const ATTACHMENT_TITLE = "Split by headings and attachments";
 const EMBED_RE = /!\[\[([^\]]+?)\]\]|!\[([^\]]*)\]\((\s*<[^>]*>[^)]*|[^)]+)\)/g;
 
@@ -575,6 +576,13 @@ export class CanvasExploder {
 	async splitWithAttachments(canvas: Canvas, node: CanvasNode): Promise<void> {
 		if (node.file && (node.file.extension !== 'md' || node.subpath)) return;
 		if (!node.file && node.text === undefined) return;
+		if (this.isKurotsukiSyncEnabled()) {
+			// Kurotsuki Sync 1.2.7 keeps a Yjs doc per .canvas, skips local updates while
+			// the canvas is open, then flushes the stale doc on active-file change and
+			// overwrites the split (and can wipe the source note). Refuse until fixed.
+			new Notice("Kurotsuki Sync is enabled. It overwrites Canvas files when the active file changes. Disable Kurotsuki Sync before splitting.");
+			return;
+		}
 		try {
 			const groups = node.file
 				? await this.fileAttachmentGroups(node.file)
@@ -872,9 +880,13 @@ export class CanvasExploder {
 			edge.fromNode !== originalNode.id && edge.toNode !== originalNode.id
 		);
 		currentData.nodes.push(...groupsData, ...cardsData);
+		// Capture before setData: another plugin (Kurotsuki Sync) can flush a stale
+		// canvas doc during/just after setData, so reading canvas.getData() later
+		// would already be the reverted state.
+		const expectedJson = JSON.stringify(currentData);
 		canvas.setData(currentData);
 		canvas.requestSave(false);
-		this.scheduleCanvasSaveCheck(canvas, JSON.stringify(canvas.getData()));
+		this.scheduleCanvasSaveCheck(canvas, expectedJson);
 
 		const createdData: AllCanvasNodeData[] = [...groupsData, ...cardsData];
 		const selected = cardsData
@@ -887,7 +899,7 @@ export class CanvasExploder {
 
 		const hasFileCards = cardsData.some((data) => data.type === 'file');
 		if (hasFileCards || (this.plugin.settings.autoResizeOnSplit && cardsData.some((data) => data.type === 'text'))) {
-			this.realignAttachmentGroups(canvas, baseX, baseY, width, layoutRoots, createdData).catch(console.error);
+			this.realignAttachmentGroups(canvas, baseX, baseY, width, layoutRoots, createdData, currentData.edges).catch(console.error);
 		}
 
 		return { cards: cardsData.length, groups: groupsData.length };
@@ -999,6 +1011,7 @@ export class CanvasExploder {
 		width: number,
 		layoutRoots: LayoutNode[],
 		createdData: AllCanvasNodeData[],
+		edges: CanvasEdgeData[],
 	): Promise<void> {
 		if (!canvas || !canvas.nodes) return;
 		const view = canvas.view;
@@ -1082,11 +1095,12 @@ export class CanvasExploder {
 			modified = true;
 		}
 
+		const expectedJson = JSON.stringify({ nodes: createdData, edges });
 		if (modified) {
 			canvas.requestPushHistory?.cancel();
 			canvas.requestSave(false);
-			this.scheduleCanvasSaveCheck(canvas, JSON.stringify(canvas.getData()));
 		}
+		this.scheduleCanvasSaveCheck(canvas, expectedJson);
 
 		if (this.plugin.settings.autoResizeOnSplit) {
 			for (const data of textData) {
@@ -1103,26 +1117,44 @@ export class CanvasExploder {
 		canvas.zoomToSelection();
 	}
 
+	private isKurotsukiSyncEnabled(): boolean {
+		const appRecord: unknown = this.plugin.app;
+		if (!isRecord(appRecord)) return false;
+		const manager = appRecord.plugins;
+		if (!isRecord(manager)) return false;
+		const plugins = manager.plugins;
+		if (!isRecord(plugins)) return false;
+		return isRecord(plugins['kurotsuki-sync']);
+	}
+
 	/**
-	 * Safety net for a save that lands while the view is reloading: if the canvas
-	 * file ends up unparseable, write the split result back. Only repairs invalid
-	 * JSON, never a valid empty canvas the user cleared.
+	 * Safety net for a save that is overwritten by another plugin (Kurotsuki Sync
+	 * flushes a stale canvas doc) or lands while the view is reloading. If the
+	 * file lost the split's nodes, write the split result back and sync the
+	 * third-party doc. Never repairs a canvas that still has at least as many
+	 * nodes as the split (so user additions survive).
 	 */
 	private scheduleCanvasSaveCheck(canvas: Canvas, expected: string): void {
-		void (async () => {
-			await new Promise<void>((resolve) => window.setTimeout(resolve, SAVE_CHECK_MS));
-			const file = canvas.view?.file;
-			if (!file) return;
-			const target = this.plugin.app.vault.getAbstractFileByPath(file.path);
-			if (!(target instanceof TFile)) return;
-			try {
-				const parsed = parseJsonUnknown(await this.plugin.app.vault.read(target));
-				if (isRecord(parsed) && Array.isArray(parsed.nodes)) return;
-			} catch {
-				// fall through to the repair
-			}
-			console.warn('Enhanced Canvas: canvas saved unreadable; restoring the split result.');
-			await this.plugin.app.vault.modify(target, expected);
-		})().catch(console.error);
+		void this.runCanvasSaveCheck(canvas, expected, SAVE_CHECK_EARLY_MS);
+		void this.runCanvasSaveCheck(canvas, expected, SAVE_CHECK_MS);
+	}
+
+	private async runCanvasSaveCheck(canvas: Canvas, expected: string, delay: number): Promise<void> {
+		await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
+		const file = canvas.view?.file;
+		if (!file) return;
+		const target = this.plugin.app.vault.getAbstractFileByPath(file.path);
+		if (!(target instanceof TFile)) return;
+		const expectedParsed = parseJsonUnknown(expected);
+		if (!isRecord(expectedParsed) || !Array.isArray(expectedParsed.nodes)) return;
+		const expectedCount = expectedParsed.nodes.length;
+		try {
+			const parsed = parseJsonUnknown(await this.plugin.app.vault.read(target));
+			if (isRecord(parsed) && Array.isArray(parsed.nodes) && parsed.nodes.length >= expectedCount) return;
+		} catch {
+			// fall through to the repair
+		}
+		console.warn('Enhanced Canvas: canvas save was overwritten or unreadable; restoring the split result.');
+		await this.plugin.app.vault.modify(target, expected);
 	}
 }

@@ -33,6 +33,7 @@ Break a note or text card into one group per heading, then into cards at every e
 - **Where:** right-click a note card or a text card → **Split by headings and attachments**.
 - **Groups:** headings become nested group nodes, indented by level. Cards sit in a three-column grid, and each row is as tall as its tallest card. The note title (or "Text card") labels content before the first heading.
 - **Refresh:** splitting is one-time. Re-run it after you add, remove, or move headings/embeds. Renaming a heading in the note doesn't update the group label; renaming an embedded file updates its card.
+- **Conflict:** disable **Kurotsuki Sync** before splitting. It keeps a stale copy of the canvas and overwrites the split when you leave the canvas.
 
 ### Add notes by tag
 Add every note matching a tag query: \`#a #b\` needs both tags, \`#a OR #b\` either, \`-#c\` excludes.
