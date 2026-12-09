@@ -1,10 +1,8 @@
-import { App, Modal, TextComponent, ButtonComponent, TFile, Notice, AbstractInputSuggest } from "obsidian";
+import { App, Modal, TextComponent, ButtonComponent, Notice, AbstractInputSuggest } from "obsidian";
 import EnhancedCanvas from "../main";
-import { selectCanvasNodes } from "./CanvasUtils";
 import { parseTagQuery, matchesTagQuery } from "./utils";
-import { Canvas, CanvasNode, Position } from "../Canvas";
-
-const NODE_GAP = 20;
+import { Canvas, Position } from "../Canvas";
+import { addFilesToCanvas } from "./CanvasFileImport";
 
 // Matches the (optionally -/# prefixed) word ending at the cursor, supporting
 // non-ASCII characters.
@@ -133,47 +131,8 @@ export class AdvancedTagSuggestModal extends Modal {
             return;
         }
 
-        this.addFilesToCanvas(matchingFiles);
+        addFilesToCanvas(this.plugin, this.canvas, this.position, matchingFiles);
         this.close();
-    }
-
-    private addFilesToCanvas(files: TFile[]) {
-        const width = this.plugin.settings.defaultFileNodeWidth;
-        const height = this.plugin.settings.defaultFileNodeHeight;
-
-        const columns = Math.ceil(Math.sqrt(files.length));
-        const createdNodes: CanvasNode[] = [];
-
-        files.forEach((file, index) => {
-            const x = this.position.x + (index % columns) * (width + NODE_GAP);
-            const y = this.position.y + Math.floor(index / columns) * (height + NODE_GAP);
-
-            try {
-                const node = this.canvas.createFileNode({
-                    file,
-                    pos: { x, y },
-                    size: { width, height },
-                    save: false,
-                    focus: false
-                });
-
-                if (node) {
-                    createdNodes.push(node);
-                }
-            } catch (error) {
-                console.error(`Enhanced Canvas: failed to create Canvas node for ${file.path}`, error);
-            }
-        });
-
-        if (createdNodes.length === 0) {
-            new Notice(`Failed to add notes to Canvas.`);
-            return;
-        }
-
-        selectCanvasNodes(this.canvas, createdNodes);
-        this.canvas.requestSave();
-
-        new Notice(`Added ${createdNodes.length} card${createdNodes.length === 1 ? "" : "s"}.`);
     }
 
     onClose() {

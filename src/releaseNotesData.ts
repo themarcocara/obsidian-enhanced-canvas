@@ -2,6 +2,7 @@
 export const whatsNew = `
 ## What's new
 
+- **Add notes from folder**: right-click an empty spot on the Canvas → **Add notes from folder...**; subfolders are included by default.
 - **Split by headings and attachments**: right-click a note card or text card → **Split by headings and attachments** to get one group per heading, with each embedded file on its own live card.
 - **Search text in images and PDFs**: run the command *Search text in images and PDFs* or click the ribbon icon. On Windows and Linux, click **Download** in the notice first (60 MB, once). On phones, turn on *Search text in images and PDFs* in Settings; image text comes from your computers through sync.
 - **Image and PDF results in Search**: core Search lists images and PDFs whose text matches, with a preview of each image. Type a word in Search to try it.
@@ -39,6 +40,12 @@ Break a note or text card into one group per heading, then into cards at every e
 ### Add notes by tag
 Add every note matching a tag query: \`#a #b\` needs both tags, \`#a OR #b\` either, \`-#c\` excludes.
 - **Where:** right-click an empty spot on the Canvas → **Add notes by tag...**
+
+### Add notes from folder
+Add every Markdown note in a folder, with subfolders included by default.
+- **Where:** right-click an empty spot on the Canvas → **Add notes from folder...**
+- **Pick:** type to filter the folder list; the vault root is \`/ (vault root)\`.
+- **Subfolders:** use the **Include subfolders** toggle in the dialog.
 
 ### Find in canvas
 Search words or a \`[[link]]\` across the Canvas: \`a b\` needs both words, \`a OR b\` either, \`"a b"\` the exact phrase. Matching cards are highlighted and the view zooms to fit.

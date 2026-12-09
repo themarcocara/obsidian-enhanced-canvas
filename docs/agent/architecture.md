@@ -163,9 +163,10 @@ are safe.
   heading, labeled) with a positional fan of text chunks and live `file` nodes for each
   embed; no edges, no `#subpath` heading nodes. Text chunks auto-resize and group boxes
   are recomputed after measuring. Layout constants at top.
-- `CanvasTagImport.ts` + `AdvancedTagSuggestModal.ts` — import tagged notes into a
-  canvas. Tag completion uses Obsidian's `AbstractInputSuggest`, completing the word
-  under the cursor.
+- `CanvasTagImport.ts` + `AdvancedTagSuggestModal.ts` + `FolderImportModal.ts` +
+  `CanvasFileImport.ts` — import notes by tag or folder into a canvas. Tag/folder
+  completion uses Obsidian's `AbstractInputSuggest`; the folder dialog has an
+  *Include subfolders* toggle; the shared helper places the cards in a grid.
 - `CanvasFind.ts` — "Find in canvas" command + editor-menu item + a `showSearch()` patched
   onto the CanvasView prototype, so core "Search current file" (Mod+F) opens find on a
   canvas (editing a card still gets markdown search). No own hotkey, no conflict. Highlights nodes

@@ -13,6 +13,7 @@
 | [Split Card by Headings](#split-card-by-headings) | Splits one card into a tree of cards, one per heading | Right-click a card → **Split by headings** |
 | [Split Card by Headings and Attachments](#split-card-by-headings-and-attachments) | Groups by heading and turns each embedded file into its own card | Right-click a card → **Split by headings and attachments** |
 | [Add Notes by Tag](#add-notes-by-tag) | Adds every note that matches a tag query | Right-click the Canvas → **Add notes by tag...** |
+| [Add Notes from Folder](#add-notes-from-folder) | Adds every note in a folder, optionally including subfolders | Right-click the Canvas → **Add notes from folder...** |
 | [Send Note to Canvas](#send-note-to-canvas) | Sends the current note to a Canvas | **Send to Canvas** command |
 | [Auto-Resize Card](#auto-resize-card) | Keeps a card's height fitted to its text | Double-click the card's bottom edge |
 | [Default Card Size](#default-card-size) | Sets the size of new text and file cards | Settings → *Default card size* |
@@ -184,6 +185,10 @@ Right-click an empty spot on the Canvas and choose **"Add notes by tag..."** to 
 -   Space means AND: `#project #active`
 -   `OR` means OR: `#book OR #article`
 -   `-` excludes: `#project -#archived`
+
+### Add Notes from Folder
+
+Right-click an empty spot on the Canvas and choose **"Add notes from folder..."**. Type to filter the folder list and pick one. **Include subfolders** is on by default; turn it off to add only notes directly in that folder. The vault root is available as `/ (vault root)`.
 
 ### Send Note to Canvas
 

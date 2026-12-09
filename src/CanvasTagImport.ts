@@ -7,12 +7,13 @@ import EnhancedCanvas from "../main";
 import { Canvas, Position } from "../Canvas";
 import { getAnyCanvas, isRecord } from "./CanvasUtils";
 import { AdvancedTagSuggestModal } from "./AdvancedTagSuggestModal";
+import { FolderImportModal } from "./FolderImportModal";
 
 type ShowCreationMenuFn = (this: Canvas, menu: Menu, position: Position, ...args: unknown[]) => unknown;
 
 /**
- * Adds a Canvas context-menu action for importing all markdown files that match
- * a selected tag.
+ * Adds Canvas context-menu actions for importing markdown files by tag or by
+ * folder.
  */
 export class CanvasTagImport {
     private plugin: EnhancedCanvas;
@@ -63,6 +64,15 @@ export class CanvasTagImport {
                 .setSection("create")
                 .onClick(() => {
                     new AdvancedTagSuggestModal(this.plugin.app, this.plugin, canvas, position).open();
+                });
+        });
+        menu.addItem((item) => {
+            item
+                .setTitle("Add notes from folder...")
+                .setIcon("folder")
+                .setSection("create")
+                .onClick(() => {
+                    new FolderImportModal(this.plugin.app, this.plugin, canvas, position).open();
                 });
         });
     }
