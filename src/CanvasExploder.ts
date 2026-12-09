@@ -645,9 +645,9 @@ export class CanvasExploder {
 
 		const firstHeadingLine = headings[0].position.start.line;
 		const preamble = this.fileChunks(lines, bodyStart, firstHeadingLine - 1, embeds);
-		if (preamble.length > 0) {
-			sections.push({ label: file.basename, level: headings[0].level, chunks: preamble });
-		}
+		// The note title (page) group is always the root and parent of every
+		// top-level heading, even when there is no preamble text.
+		sections.push({ label: file.basename, level: 0, chunks: preamble });
 		headings.forEach((heading, index) => {
 			const nextLine = headings[index + 1]?.position.start.line ?? lines.length;
 			// Setext headings span two lines; skip the underline too. Guard against a
@@ -687,9 +687,9 @@ export class CanvasExploder {
 		}
 
 		const preamble = chunksFor(0, headings[0].line - 1);
-		if (preamble.length > 0) {
-			sections.push({ label, level: headings[0].level, chunks: preamble });
-		}
+		// The card title group is always the root and parent of every
+		// top-level heading.
+		sections.push({ label, level: 0, chunks: preamble });
 		headings.forEach((heading, index) => {
 			const nextLine = headings[index + 1]?.line ?? lines.length;
 			sections.push({

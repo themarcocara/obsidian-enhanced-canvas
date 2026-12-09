@@ -168,7 +168,7 @@ Splits one card into a tree of cards, one per heading. Right-click a note card o
 
 Splits one card into nested groups, one per heading, then into cards at every embedded file. Right-click a note card or a text card and choose **Split by headings and attachments**.
 
--   Each heading becomes a group node labeled with the heading; child groups sit flush left with standard padding.
+-   The note title (or "Text card") is the outer group; top-level headings are its children. Each heading becomes a group node labeled with the heading; child groups sit flush left with standard padding.
 -   Each text card starts a section; its attachments sit in a three-column grid to its right. Images keep their aspect ratio (largest side one cell); text cards grow to fit their content.
 -   A group with no text cards starts its attachment grid at the left padding. A group that has text but starts with an attachment keeps that first grid in the text column, leaving empty space to its left.
 -   Content before the first heading is labeled with the note name (or "Text card").
