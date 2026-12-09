@@ -174,7 +174,7 @@ Splits one card into nested groups, one per heading, then into cards at every em
 -   Content before the first heading is labeled with the note name (or "Text card").
 -   Text before the first embed, and text after each embed, becomes a text card. Each embedded file becomes its own live card.
 -   Splitting is one-time: re-run it after changing headings or embeds. Renaming an embedded file updates its card; renaming a heading does not update the group label.
--   **Settings:** *Attachment cell size* sets the largest side of an image/PDF cell (text cards use this width); *Columns per group* counts the text column (3 = 1 text + 2 attachments, or 3 attachments with no text).
+-   **Settings:** *Attachment cell size* sets the largest side of an image, video or PDF cell (text cards use this width); *Columns per group* counts the text column (3 = 1 text + 2 attachments, or 3 attachments with no text).
 -   **Kurotsuki Sync conflict:** disable Kurotsuki Sync before splitting. It keeps a stale copy of the canvas and overwrites the split when you leave the canvas.
 
 ### Add Notes by Tag

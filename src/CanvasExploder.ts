@@ -35,12 +35,15 @@ const SAVE_CHECK_EARLY_MS = 600;
 const SAVE_CHECK_MS = 2200;
 const ATTACHMENT_TITLE = "Split by headings and attachments";
 const EMBED_RE = /!\[\[([^\]]+?)\]\]|!\[([^\]]*)\]\((\s*<[^>]*>[^)]*|[^)]+)\)/g;
-const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp', 'avif']);
+const MEDIA_EXT = new Set([
+    'png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp', 'avif',
+    'mp4', 'webm', 'ogv', 'ogg', 'mov', 'm4v', 'mkv',
+]);
 
-function isImagePath(path: string): boolean {
+function isMediaPath(path: string): boolean {
     const clean = path.split(/[|#?]/)[0].trim();
     const dot = clean.lastIndexOf('.');
-    return dot !== -1 && IMAGE_EXT.has(clean.slice(dot + 1).toLowerCase());
+    return dot !== -1 && MEDIA_EXT.has(clean.slice(dot + 1).toLowerCase());
 }
 
 interface ResolvedEmbed {
@@ -1094,8 +1097,10 @@ export class CanvasExploder {
 				const node = canvas.nodes.get(data.id);
 				if (!node) return false;
 				if (data.type === 'text') return node.isContentMounted === true;
-				if (isImagePath(data.file ?? '')) return !!node.nodeEl?.querySelector('img');
-				return true;
+				if (!isMediaPath(data.file ?? '')) return true;
+				const media = node.nodeEl?.querySelector<HTMLImageElement | HTMLVideoElement>('img, video');
+				if (!media) return false;
+				return media instanceof HTMLVideoElement ? media.readyState >= 1 && media.videoWidth > 0 : true;
 			});
 			while (!isReady() && Date.now() < readyBy) {
 				await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
@@ -1132,13 +1137,23 @@ export class CanvasExploder {
 				continue;
 			}
 
-			// Constrain the larger image dimension to one cell size so a landscape
-			// image is 400px wide and a portrait one is 400px tall, preserving ratio.
-			const image = isImagePath(data.file ?? '') ? live?.nodeEl?.querySelector('img') : null;
-			let naturalWidth = image?.naturalWidth ?? 0;
-			let naturalHeight = image?.naturalHeight ?? 0;
-			if ((!naturalWidth || !naturalHeight) && image) {
-				const rect = image.getBoundingClientRect();
+			// Constrain the larger media dimension to one cell size so a landscape
+			// image/video is 400px wide and a portrait one is 400px tall, preserving
+			// ratio. Videos need their own intrinsic size, not the 400px default box.
+			const media = isMediaPath(data.file ?? '')
+				? live?.nodeEl?.querySelector<HTMLImageElement | HTMLVideoElement>('img, video')
+				: null;
+			let naturalWidth = 0;
+			let naturalHeight = 0;
+			if (media instanceof HTMLVideoElement) {
+				naturalWidth = media.videoWidth;
+				naturalHeight = media.videoHeight;
+			} else if (media) {
+				naturalWidth = media.naturalWidth;
+				naturalHeight = media.naturalHeight;
+			}
+			if ((!naturalWidth || !naturalHeight) && media) {
+				const rect = media.getBoundingClientRect();
 				naturalWidth = rect.width;
 				naturalHeight = rect.height;
 			}

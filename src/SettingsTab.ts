@@ -264,7 +264,7 @@ export class EnhancedCanvasSettingTab extends PluginSettingTab {
 				items: [
 					{
 						name: 'Attachment cell size',
-						desc: 'Largest side (px) of an image or PDF card. Text cards use this width and grow to fit their text. 50–5000.',
+						desc: 'Largest side (px) of an image, video or PDF card. Text cards use this width and grow to fit their text. 50–5000.',
 						render: this.bindSplitCellSize,
 					},
 					{
