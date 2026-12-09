@@ -9,6 +9,12 @@ import {
 import type EnhancedCanvas from '../main';
 import { applyDefaultNodeSizeToAllOpenCanvases } from './CanvasEnhancements';
 import { ImageTextSearch } from './ImageTextSearch';
+import {
+	MAX_SPLIT_CELL_SIZE,
+	MAX_SPLIT_COLUMNS,
+	MIN_SPLIT_CELL_SIZE,
+	MIN_SPLIT_COLUMNS,
+} from './settings';
 
 export const MIN_NODE_DIMENSION = 50;
 export const MAX_NODE_DIMENSION = 5000;
@@ -164,6 +170,34 @@ export class EnhancedCanvasSettingTab extends PluginSettingTab {
 		);
 	};
 
+	private bindSplitCellSize = (setting: Setting) => {
+		setting.addText((text) =>
+			text
+				.setValue(String(this.plugin.settings.splitCellSize))
+				.onChange(async (raw) => {
+					const n = Number.parseInt(raw, 10);
+					if (!Number.isFinite(n)) return;
+					if (n < MIN_SPLIT_CELL_SIZE || n > MAX_SPLIT_CELL_SIZE) return;
+					this.plugin.settings.splitCellSize = n;
+					await this.plugin.saveSettings();
+				})
+		);
+	};
+
+	private bindSplitColumnCount = (setting: Setting) => {
+		setting.addText((text) =>
+			text
+				.setValue(String(this.plugin.settings.splitColumnCount))
+				.onChange(async (raw) => {
+					const n = Number.parseInt(raw, 10);
+					if (!Number.isFinite(n)) return;
+					if (n < MIN_SPLIT_COLUMNS || n > MAX_SPLIT_COLUMNS) return;
+					this.plugin.settings.splitColumnCount = n;
+					await this.plugin.saveSettings();
+				})
+		);
+	};
+
 	// Obsidian 1.13.0+: declarative settings definitions (enables settings search).
 	getSettingDefinitions(): (SettingDef | SettingGroupDef)[] {
 		return [
@@ -221,6 +255,22 @@ export class EnhancedCanvasSettingTab extends PluginSettingTab {
 						name: 'Max auto-resize height',
 						desc: 'Height cap (px) for cards auto-resized on split; taller content scrolls. Double-click auto-resize isn\'t capped. 100–5000.',
 						render: this.bindMaxAutoResizeHeight,
+					},
+				],
+			},
+			{
+				type: 'group',
+				heading: 'Split by headings and attachments',
+				items: [
+					{
+						name: 'Attachment cell size',
+						desc: 'Largest side (px) of an image or PDF card. Text cards use this width and grow to fit their text. 50–5000.',
+						render: this.bindSplitCellSize,
+					},
+					{
+						name: 'Columns per group',
+						desc: 'Includes the text column. 3 = one text column + two attachment columns; a group with no text gets three attachment columns. 2–6.',
+						render: this.bindSplitColumnCount,
 					},
 				],
 			},

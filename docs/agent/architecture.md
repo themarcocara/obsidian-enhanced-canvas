@@ -154,6 +154,7 @@ are safe.
 - `SettingsTab.ts` — `EnhancedCanvasSettingTab`, supporting Obsidian 1.13+
   `getSettingDefinitions()` and `< 1.13` `display()` fallback, frontmatter toggle
   save-before-cleanup + failure revert, dimension validation (`50–5000`, `100–5000`),
+  attachment split cell size (`50–5000`) and column count (`2–6`),
   and image-text / OCR engine / core search bindings.
 - `CanvasExploder.ts` — file/text node → heading-tree of connected nodes. Supports
   optional auto-resizing leaf cards and realigning tree vertically, and (setting

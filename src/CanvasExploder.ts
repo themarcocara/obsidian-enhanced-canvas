@@ -11,6 +11,7 @@ import { AllCanvasNodeData, CanvasEdgeData, CanvasGroupData, CanvasNodeData } fr
 import EnhancedCanvas from '../main';
 import { Canvas, CanvasNode } from '../Canvas';
 import { createMockEvent, getActiveCanvas, isRecord, parseJsonUnknown, selectCanvasNodes } from './CanvasUtils';
+import { MAX_SPLIT_CELL_SIZE, MAX_SPLIT_COLUMNS, MIN_SPLIT_CELL_SIZE } from './settings';
 import { randomId } from './utils';
 
 const HEADING_LIMIT = 10;
@@ -28,7 +29,6 @@ const GROUP_TOP_PADDING = 36;
 // Obsidian draws a group's label above its box, so reserve room before the next group.
 const GROUP_LABEL_CLEARANCE = 28;
 const GROUP_EMPTY_HEIGHT = 24;
-const GRID_COLUMNS = 3;
 const SECTION_GAP = 40;
 const GRID_ROW_GAP = 24;
 const SAVE_CHECK_EARLY_MS = 600;
@@ -873,7 +873,10 @@ export class CanvasExploder {
 	): { cards: number; groups: number } {
 		const currentData = canvas.getData();
 		const originalData: Partial<CanvasNodeData> = currentData.nodes.find((node) => node.id === originalNode.id) ?? {};
-		const width = Math.max(originalNode.width ?? 0, DEFAULT_WIDTH);
+		const width = Math.max(
+			MIN_SPLIT_CELL_SIZE,
+			Math.min(MAX_SPLIT_CELL_SIZE, this.plugin.settings.splitCellSize),
+		);
 		const baseX = originalNode.x;
 		const baseY = originalNode.y;
 		const layoutRoots = groups.map((group) => this.buildLayoutGroup(group, originalData, width));
@@ -881,7 +884,7 @@ export class CanvasExploder {
 		let rootY = baseY;
 		for (const root of layoutRoots) {
 			this.positionLayoutNode(root, baseX, rootY, width);
-			rootY = root.groupData.y + root.groupData.height + GROUP_LABEL_CLEARANCE + GAP_Y;
+			rootY = root.groupData.y + root.groupData.height + GROUP_LABEL_CLEARANCE + SECTION_GAP;
 		}
 
 		const groupsData: CanvasGroupData[] = [];
@@ -930,8 +933,8 @@ export class CanvasExploder {
 					...(attachment.subpath ? { subpath: attachment.subpath } : {}),
 					x: 0,
 					y: 0,
-					width: this.plugin.settings.defaultFileNodeWidth,
-					height: this.plugin.settings.defaultFileNodeHeight,
+					width,
+					height: width,
 					...(color ? { color } : {}),
 				});
 			}
@@ -956,8 +959,8 @@ export class CanvasExploder {
 
 	/**
 	 * Each text card starts a section. Attachments that follow it sit in a tight
-	 * 3-per-row grid to its right; the next text card starts below that grid.
-	 * Child groups are stacked flush left with the parent's content padding.
+	 * grid to its right; the next text card starts below that grid. Child groups
+	 * are stacked flush left with the parent's content padding.
 	 */
 	private positionLayoutNode(layout: LayoutNode, x: number, y: number, width: number): void {
 		const group = layout.groupData;
@@ -969,6 +972,10 @@ export class CanvasExploder {
 		let sectionTop = contentY;
 		const sections = this.buildLayoutSections(layout.cards);
 		const hasText = sections.some((section) => section.text !== undefined);
+		const totalColumns = Math.max(2, Math.min(MAX_SPLIT_COLUMNS, this.plugin.settings.splitColumnCount));
+		// The setting counts the text column: 3 means 1 text + 2 attachments, or
+		// 3 attachment columns when the group has no text.
+		const attachmentColumns = Math.max(1, totalColumns - (hasText ? 1 : 0));
 		const gridColumnX = contentX + width + GAP_X;
 
 		for (const section of sections) {
@@ -996,7 +1003,7 @@ export class CanvasExploder {
 			let gridBottom = sectionTop;
 
 			for (const file of section.files) {
-				if (columns === GRID_COLUMNS) {
+				if (columns === attachmentColumns) {
 					columns = 0;
 					cursorX = gridX;
 					rowTop += rowHeight + GRID_ROW_GAP;
@@ -1111,7 +1118,7 @@ export class CanvasExploder {
 			for (const node of leaves) node.alwaysKeepLoaded = false;
 		}
 
-		const maxCell = Math.max(width, this.plugin.settings.defaultFileNodeWidth);
+		const maxCell = width;
 		for (const data of leafData) {
 			const live = canvas.nodes.get(data.id);
 			const fallback = data.type === 'text' ? LEAF_HEIGHT : data.height;
