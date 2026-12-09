@@ -24,16 +24,24 @@ const RENDER_TIMEOUT_MS = 2000;
 const FALLBACK_MAX_AUTO_RESIZE_HEIGHT = 1000;
 
 const GROUP_PAD = 24;
-const GROUP_TOP_MARGIN = 12;
+const GROUP_TOP_PADDING = 36;
 // Obsidian draws a group's label above its box, so reserve room before the next group.
 const GROUP_LABEL_CLEARANCE = 28;
 const GROUP_EMPTY_HEIGHT = 24;
-const FAN_COLUMNS = 3;
-const FILE_SETTLE_MS = 150;
+const GRID_COLUMNS = 3;
+const SECTION_GAP = 40;
+const GRID_ROW_GAP = 24;
 const SAVE_CHECK_EARLY_MS = 600;
 const SAVE_CHECK_MS = 2200;
 const ATTACHMENT_TITLE = "Split by headings and attachments";
 const EMBED_RE = /!\[\[([^\]]+?)\]\]|!\[([^\]]*)\]\((\s*<[^>]*>[^)]*|[^)]+)\)/g;
+const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp', 'avif']);
+
+function isImagePath(path: string): boolean {
+    const clean = path.split(/[|#?]/)[0].trim();
+    const dot = clean.lastIndexOf('.');
+    return dot !== -1 && IMAGE_EXT.has(clean.slice(dot + 1).toLowerCase());
+}
 
 interface ResolvedEmbed {
     line: number;
@@ -61,6 +69,11 @@ interface LayoutNode {
     groupData: CanvasGroupData;
     cards: AllCanvasNodeData[];
     children: LayoutNode[];
+}
+
+interface LayoutSection {
+    text?: AllCanvasNodeData;
+    files: AllCanvasNodeData[];
 }
 
 /** Picks the deepest heading level to split down to (Infinity = all levels). */
@@ -880,27 +893,14 @@ export class CanvasExploder {
 			edge.fromNode !== originalNode.id && edge.toNode !== originalNode.id
 		);
 		currentData.nodes.push(...groupsData, ...cardsData);
-		// Capture before setData: another plugin (Kurotsuki Sync) can flush a stale
-		// canvas doc during/just after setData, so reading canvas.getData() later
-		// would already be the reverted state.
-		const expectedJson = JSON.stringify(currentData);
 		canvas.setData(currentData);
 		canvas.requestSave(false);
-		this.scheduleCanvasSaveCheck(canvas, expectedJson);
 
 		const createdData: AllCanvasNodeData[] = [...groupsData, ...cardsData];
-		const selected = cardsData
-			.map((data) => canvas.nodes.get(data.id))
-			.filter((node): node is CanvasNode => node !== undefined);
-		if (selected.length > 0) {
-			selectCanvasNodes(canvas, selected);
-			canvas.zoomToSelection();
-		}
 
-		const hasFileCards = cardsData.some((data) => data.type === 'file');
-		if (hasFileCards || (this.plugin.settings.autoResizeOnSplit && cardsData.some((data) => data.type === 'text'))) {
-			this.realignAttachmentGroups(canvas, baseX, baseY, width, layoutRoots, createdData, currentData.edges).catch(console.error);
-		}
+		// Always measure: text cards must fit their content and image cards must be
+		// aspect-fitted before the section/grid layout is final.
+		this.realignAttachmentGroups(canvas, baseX, baseY, width, layoutRoots, createdData, currentData.edges).catch(console.error);
 
 		return { cards: cardsData.length, groups: groupsData.length };
 	}
@@ -954,47 +954,90 @@ export class CanvasExploder {
 		return { groupData, cards, children };
 	}
 
-	/** Places a group's cards in a 3-column grid and its child groups below, indented. */
+	/**
+	 * Each text card starts a section. Attachments that follow it sit in a tight
+	 * 3-per-row grid to its right; the next text card starts below that grid.
+	 * Child groups are stacked flush left with the parent's content padding.
+	 */
 	private positionLayoutNode(layout: LayoutNode, x: number, y: number, width: number): void {
 		const group = layout.groupData;
 		group.x = x;
 		group.y = y;
 		const contentX = x + GROUP_PAD;
-		const contentY = y + GROUP_TOP_MARGIN;
-		const columnWidth = Math.max(
-			width,
-			this.plugin.settings.defaultFileNodeWidth,
-			...layout.cards.map((card) => card.width),
-		);
-		let contentBottom = contentY;
-		let maxRight = contentX + columnWidth;
+		const contentY = y + GROUP_TOP_PADDING;
+		let maxRight = contentX + width;
+		let sectionTop = contentY;
+		const sections = this.buildLayoutSections(layout.cards);
 
-		for (let i = 0; i < layout.cards.length; i += FAN_COLUMNS) {
-			const row = layout.cards.slice(i, i + FAN_COLUMNS);
-			const rowHeight = Math.max(...row.map((card) => card.height));
-			row.forEach((card, column) => {
-				card.x = contentX + column * (columnWidth + GAP_X);
-				card.y = contentBottom;
-				maxRight = Math.max(maxRight, card.x + card.width);
-			});
-			contentBottom += rowHeight + GAP_Y;
+		for (const section of sections) {
+			const text = section.text;
+			let textBottom = sectionTop;
+			if (text) {
+				text.x = contentX;
+				text.y = sectionTop;
+				textBottom = text.y + text.height;
+				maxRight = Math.max(maxRight, text.x + text.width);
+			}
+
+			const gridX = text ? contentX + text.width + GAP_X : contentX;
+			let rowTop = sectionTop;
+			let rowHeight = 0;
+			let columns = 0;
+			let cursorX = gridX;
+			let gridBottom = sectionTop;
+
+			for (const file of section.files) {
+				if (columns === GRID_COLUMNS) {
+					columns = 0;
+					cursorX = gridX;
+					rowTop += rowHeight + GRID_ROW_GAP;
+					rowHeight = 0;
+				}
+				file.x = cursorX;
+				file.y = rowTop;
+				cursorX += file.width + GAP_X;
+				rowHeight = Math.max(rowHeight, file.height);
+				maxRight = Math.max(maxRight, file.x + file.width);
+				gridBottom = rowTop + rowHeight;
+				columns++;
+			}
+
+			sectionTop = Math.max(textBottom, gridBottom) + SECTION_GAP;
 		}
-		if (layout.cards.length > 0) contentBottom -= GAP_Y;
 
-		let childY = contentBottom + GROUP_LABEL_CLEARANCE + GAP_Y;
-		const childX = contentX + columnWidth + GAP_X;
+		let contentBottom = sections.length > 0 ? sectionTop - SECTION_GAP : contentY;
+		let childY = contentBottom + GROUP_LABEL_CLEARANCE + SECTION_GAP;
+		const childX = contentX;
 		for (const child of layout.children) {
 			this.positionLayoutNode(child, childX, childY, width);
 			maxRight = Math.max(maxRight, child.groupData.x + child.groupData.width);
 			contentBottom = child.groupData.y + child.groupData.height;
-			childY = contentBottom + GROUP_LABEL_CLEARANCE + GAP_Y;
+			childY = contentBottom + GROUP_LABEL_CLEARANCE + SECTION_GAP;
 		}
 
-		group.width = Math.max(maxRight - x + GROUP_PAD, columnWidth + GROUP_PAD * 2);
+		group.width = Math.max(maxRight - x + GROUP_PAD, width + GROUP_PAD * 2);
 		group.height = Math.max(
 			contentBottom - y + GROUP_PAD,
-			GROUP_TOP_MARGIN + GROUP_EMPTY_HEIGHT + GROUP_PAD,
+			GROUP_TOP_PADDING + GROUP_EMPTY_HEIGHT + GROUP_PAD,
 		);
+	}
+
+	private buildLayoutSections(cards: AllCanvasNodeData[]): LayoutSection[] {
+		const sections: LayoutSection[] = [];
+		let current: LayoutSection | null = null;
+		for (const card of cards) {
+			if (card.type === 'text') {
+				current = { text: card, files: [] };
+				sections.push(current);
+			} else {
+				if (!current) {
+					current = { files: [] };
+					sections.push(current);
+				}
+				current.files.push(card);
+			}
+		}
+		return sections;
 	}
 
 	private collectLayout(layout: LayoutNode, groups: CanvasGroupData[], cards: AllCanvasNodeData[]): void {
@@ -1024,62 +1067,85 @@ export class CanvasExploder {
 		if (leaves.length === 0) return;
 
 		const mockEvent = createMockEvent();
-		const clamped = new Set<string>();
 
 		try {
 			await Promise.all(leaves.map((node) => this.mountAndWaitForRender(node)));
-			// File cards (images/PDFs) settle to their rendered aspect ratio after mount.
-			if (leafData.some((data) => data.type === 'file')) {
-				await new Promise<void>((resolve) => window.setTimeout(resolve, FILE_SETTLE_MS));
+			// Wait for text content and image elements to mount. The canvas can defer
+			// both when the view is zoomed out, and measuring before they exist leaves
+			// every card at its default 400/170 box (the old "row too tall" bug).
+			const readyBy = Date.now() + 2500;
+			const isReady = () => leafData.every((data) => {
+				const node = canvas.nodes.get(data.id);
+				if (!node) return false;
+				if (data.type === 'text') return node.isContentMounted === true;
+				if (isImagePath(data.file ?? '')) return !!node.nodeEl?.querySelector('img');
+				return true;
+			});
+			while (!isReady() && Date.now() < readyBy) {
+				await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
 			}
 
 			if (canvas.view !== view || view?.file !== file || !view?.containerEl.isConnected) return;
-			// Cards only: Obsidian may clamp a group's box after setData, which would
-			// otherwise look like a user edit and skip the realign.
-			const untouched = createdData
-				.filter((data) => data.type !== 'group')
-				.every((data) => {
-					const live = canvas.nodes.get(data.id);
-					if (!live) return false;
-					if (live.x !== data.x || live.y !== data.y || live.width !== data.width) return false;
-					// Image/PDF cards settle to their aspect ratio; only text heights are ours.
-					return data.type === 'file' || live.height === data.height;
-				});
-			if (!untouched) return;
+			if (!createdData.every((data) => canvas.nodes.has(data.id))) return;
 
-			if (this.plugin.settings.autoResizeOnSplit) {
-				for (const data of textData) {
-					const node = canvas.nodes.get(data.id);
-					if (!node) continue;
-					if (node.isContentMounted && typeof node.onResizeDblclick === 'function') {
-						node.onResizeDblclick(mockEvent, "bottom");
-					}
-					node.autoHeightEnabled = true;
+			// Text cards are the section headers and must fit their full content. This
+			// feature deliberately ignores maxAutoResizeHeight for text.
+			for (const data of textData) {
+				const node = canvas.nodes.get(data.id);
+				if (!node) continue;
+				if (node.isContentMounted && typeof node.onResizeDblclick === 'function') {
+					node.onResizeDblclick(mockEvent, "bottom");
 				}
+				node.autoHeightEnabled = true;
 			}
 		} finally {
 			for (const node of leaves) node.alwaysKeepLoaded = false;
 		}
 
-		const maxHeight = this.plugin.settings.maxAutoResizeHeight || FALLBACK_MAX_AUTO_RESIZE_HEIGHT;
+		const maxCell = Math.max(width, this.plugin.settings.defaultFileNodeWidth);
 		for (const data of leafData) {
 			const live = canvas.nodes.get(data.id);
 			const fallback = data.type === 'text' ? LEAF_HEIGHT : data.height;
 			const rawHeight = (live && live.height > 0)
 				? live.height
 				: (live?.nodeEl?.offsetHeight || fallback);
+
 			if (data.type === 'text') {
-				data.height = Math.min(rawHeight, maxHeight);
-				if (rawHeight > maxHeight) clamped.add(data.id);
+				data.width = width;
+				data.height = Math.max(1, rawHeight);
+				continue;
+			}
+
+			// Constrain the larger image dimension to one cell size so a landscape
+			// image is 400px wide and a portrait one is 400px tall, preserving ratio.
+			const image = isImagePath(data.file ?? '') ? live?.nodeEl?.querySelector('img') : null;
+			let naturalWidth = image?.naturalWidth ?? 0;
+			let naturalHeight = image?.naturalHeight ?? 0;
+			if ((!naturalWidth || !naturalHeight) && image) {
+				const rect = image.getBoundingClientRect();
+				naturalWidth = rect.width;
+				naturalHeight = rect.height;
+			}
+
+			if (naturalWidth > 0 && naturalHeight > 0) {
+				const ratio = naturalWidth / naturalHeight;
+				if (ratio >= 1) {
+					data.width = maxCell;
+					data.height = Math.max(1, Math.round(maxCell / ratio));
+				} else {
+					data.height = maxCell;
+					data.width = Math.max(1, Math.round(maxCell * ratio));
+				}
 			} else {
-				data.height = rawHeight;
+				data.width = maxCell;
+				data.height = Math.max(1, rawHeight);
 			}
 		}
 
 		let rootY = baseY;
 		for (const root of layoutRoots) {
 			this.positionLayoutNode(root, baseX, rootY, width);
-			rootY = root.groupData.y + root.groupData.height + GROUP_LABEL_CLEARANCE + GAP_Y;
+			rootY = root.groupData.y + root.groupData.height + GROUP_LABEL_CLEARANCE + SECTION_GAP;
 		}
 
 		// Move/resize the live nodes in place. Replacing the whole data object a
@@ -1102,11 +1168,10 @@ export class CanvasExploder {
 		}
 		this.scheduleCanvasSaveCheck(canvas, expectedJson);
 
-		if (this.plugin.settings.autoResizeOnSplit) {
-			for (const data of textData) {
-				const live = canvas.nodes.get(data.id);
-				if (live) live.autoHeightEnabled = !clamped.has(data.id);
-			}
+		// Text cards keep fitting their content as they are edited.
+		for (const data of textData) {
+			const live = canvas.nodes.get(data.id);
+			if (live) live.autoHeightEnabled = true;
 		}
 
 		const selected = createdData

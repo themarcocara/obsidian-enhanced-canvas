@@ -31,7 +31,7 @@ Break a note or text card into a tree of cards, one per heading.
 ### Split by headings and attachments
 Break a note or text card into one group per heading, then into cards at every embedded file. Each embedded file becomes its own live card; text before it and after it becomes text cards.
 - **Where:** right-click a note card or a text card → **Split by headings and attachments**.
-- **Groups:** headings become nested group nodes, indented by level. Cards sit in a three-column grid, and each row is as tall as its tallest card. The note title (or "Text card") labels content before the first heading.
+- **Groups:** headings become nested group nodes; child groups sit flush left with standard padding. Each text card starts a section and its attachments sit in a three-column grid to its right. Images keep their aspect ratio (largest side one cell); text cards grow to fit their content. The note title (or "Text card") labels content before the first heading.
 - **Refresh:** splitting is one-time. Re-run it after you add, remove, or move headings/embeds. Renaming a heading in the note doesn't update the group label; renaming an embedded file updates its card.
 - **Conflict:** disable **Kurotsuki Sync** before splitting. It keeps a stale copy of the canvas and overwrites the split when you leave the canvas.
 
